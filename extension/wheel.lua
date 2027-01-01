@@ -160,12 +160,15 @@ function W.pick(items,prefs)
   local cx,cy=left+margin,top+margin
   local hot,chosen,settings,action
   local pending,fan,button,angle
+  local dx,dy,outside
   local startX,startY
   local dragging=false
   local dlg=Dialog{notitlebar=true,resizeable=false}
   local function expand()
     fan=rows[hot]
     angle=(hot-1)*M.tau/#items
+    -- The pointer may already be stationary beyond both rings at timeout.
+    button=outside and actionAt(dx,dy,angle,#fan) or nil
     pending=nil
   end
   local delay=math.max(0,math.min(1000,tonumber(prefs.delay) or A.delay))
@@ -188,16 +191,17 @@ function W.pick(items,prefs)
     -- Ignore small shifts caused by the border of the new dialog.
     if (ev.x-startX)^2+(ev.y-startY)^2>=6^2 then dragging=true end
     if not dragging then return end
-    local dx,dy=ev.x-cx,ev.y-cy
-    local outside=dx*dx+dy*dy>(r+3)^2
+    dx,dy=ev.x-cx,ev.y-cy
+    outside=dx*dx+dy*dy>(r+3)^2
     local i=M.slot(dx,dy,#items)
     local oldHot,oldFan,oldButton=hot,fan,button
     if pending and pending~=i then stopWaiting() end
-    if outside and fan then
-      -- Keep the parent fixed until the pointer returns to the inner ring.
+    local target=fan and actionAt(dx,dy,angle,#fan)
+    if outside and target then
+      -- A wide fan can cover adjacent tools. Keep its parent while aiming.
       stopWaiting()
-      button=actionAt(dx,dy,angle,#fan)
-    elseif fan and i and i~=hot and not releasing and actionAt(dx,dy,angle,#fan) then
+      button=target
+    elseif fan and i and i~=hot and not releasing and target then
       -- A straight path to the end of a wide fan can cross a neighbouring
       -- tool. Give the pointer time to reach the outer ring before switching.
       button=nil
@@ -209,10 +213,8 @@ function W.pick(items,prefs)
     else
       button=nil
       if i~=hot then stopWaiting(); hot=i; fan=nil end
-      if outside then
-        -- Flicking through the ring must not arm a preset after overshoot.
-        stopWaiting()
-      elseif hot and not fan and not pending and #rows[hot]>0 then
+      -- Dwell follows the direction, even when a move skips the inner ring.
+      if hot and not fan and not pending and #rows[hot]>0 then
         if delay==0 then expand()
         else pending=hot; timer.interval=delay/1000; timer:start() end
       end

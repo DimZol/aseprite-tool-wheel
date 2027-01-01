@@ -34,6 +34,8 @@ if fan and 'defaults' not in sys.argv:
     content='return { order="'+order+'"'
     if option('row'):
         content+=', row_'+fan+'="'+option('row')+'"'
+    if option('delay'):
+        content+=', delay='+str(int(option('delay')))
     (ext/'__pref.lua').write_text(content+' }')
 if 'actions' in sys.argv:
     directory=profile/'extensions/radial-tool-wheel'
@@ -174,7 +176,15 @@ try:
             dx,dy=round(radius*math.sin(angle)),round(-radius*math.cos(angle))
             inner=float(option('axis','0'))
             ix,iy=x+round(68*math.sin(inner)),y-round(68*math.cos(inner))
-            if 'flick' not in sys.argv:
+            if 'overshoot' in sys.argv:
+                # Cross the parent and wait beyond its edge, or skip it entirely.
+                if 'skip' not in sys.argv:
+                    gui.PostMessage(target,0x200,6,(iy<<16)+ix)
+                    time.sleep(.045)
+                post(target,0x200,x+dx,y+dy,6)
+                time.sleep(.22)
+                snap(target,'outside',(x-248,y-226,496,480))
+            elif 'flick' not in sys.argv:
                 post(target,0x200,ix,iy,6)
                 time.sleep(.28)
                 snap(target,'armed',(x-248,y-226,496,480))
@@ -192,7 +202,8 @@ try:
             post(target,0x200,x+240,y+314,6)
             post(target,0x200,x,y+340,6)
             press=gui.ClientToScreen(target,(x-280,y+270))
-        for i in range(1,6):
+        # A flick must release before the hover delay, including under load.
+        for i in range(1,1 if ('flick' in sys.argv or 'overshoot' in sys.argv) else 6):
             point=tuple(a+(b-a)*i//5 for a,b in zip(press,dest))
             tx,ty=gui.ScreenToClient(target,point)
             assert 0<=tx<popup[2][0] and 0<=ty<popup[2][1]
@@ -200,7 +211,7 @@ try:
     else:
         post(target,0x200,x+dx,y+dy)
     detail=(x-211,y-204,422,396) if fan and 'defaults' in sys.argv else None
-    snap(target,'hover',detail)
+    if 'flick' not in sys.argv: snap(target,'hover',detail)
     if 'esc' in sys.argv:
         gui.PostMessage(target,0x100,27,0x10001)
         time.sleep(.15)
