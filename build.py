@@ -10,6 +10,7 @@ ET.parse(src / 'wheel.aseprite-keys')
 out = root / 'dist' / f"Tool-Wheel-{meta['version']}.aseprite-extension"
 out.parent.mkdir(exist_ok=True)
 with ZipFile(out, 'w', compression=ZIP_DEFLATED) as z:
-    for name in ['package.json', 'wheel.aseprite-keys', 'main.lua', 'model.lua', 'wheel.lua', 'wheel_ru.lua']:
+    for name in ['package.json', 'wheel.aseprite-keys', 'main.lua', 'model.lua', 'wheel.lua',
+                 'wheel_actions.lua', 'wheel_options.lua', 'wheel_ru.lua']:
         z.write(src / name, name)
 print(out)

@@ -1,5 +1,6 @@
 local M=require("model")
 local W=require("wheel")
+local A=require("wheel_actions")
 local listener
 
 function init(plugin)
@@ -7,9 +8,9 @@ function init(plugin)
   local function configure() W.configure(plugin.preferences) end
   local function open()
     if not app.sprite or not app.editor then return end
-    local id,settings=W.pick(M.read(plugin.preferences.order))
+    local id,settings,action=W.pick(M.read(plugin.preferences.order),plugin.preferences)
     if settings then configure()
-    elseif id then app.tool=id end
+    elseif id then A.apply(id,action) end
   end
   plugin:newCommand{id="RadialToolWheel",title=M.text("Tool Wheel"),
     group="edit_insert",onclick=open,onenabled=function() return app.editor~=nil end}

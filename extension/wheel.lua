@@ -1,4 +1,6 @@
 local M=require("model")
+local A=require("wheel_actions")
+local Options=require("wheel_options")
 local tr=M.text
 local W={}
 local function rgb(r,g,b) return Color{r=r,g=g,b=b} end
@@ -52,6 +54,46 @@ local function ring(gc,items,cx,cy,r,hot,selected)
   end
 end
 
+-- Angles are measured clockwise from twelve o'clock, as on the inner ring.
+local function fanStep(count)
+  return math.min(.68,math.pi/count)
+end
+
+local function actionAt(dx,dy,angle,count)
+  local delta=(math.atan(dx,-dy)-angle+math.pi)%M.tau-math.pi
+  local index=math.floor(delta/fanStep(count)+count/2)+1
+  if index>=1 and index<=count then return index end
+end
+
+local function drawFan(gc,row,id,cx,cy,r,angle,selected)
+  local step=fanStep(#row)
+  for i,item in ipairs(row) do
+    local a=angle+(i-(#row+1)/2)*step
+    local set=A.active(id,item)
+    sector(gc,cx,cy,r+3,r+37,a,step,bg)
+    sector(gc,cx,cy,r+5,r+35,a,step,i==selected and hover or set and active or base)
+    if set or i==selected then
+      sector(gc,cx,cy,r+32,r+35,a,step,i==selected and white or accent)
+    end
+    local x,y=polar(cx,cy,r+19,a)
+    x,y=math.floor(x+.5),math.floor(y+.5)
+    local mark=item.def.mark
+    if item.n then
+      label(gc,tostring(item.n)..(item.def.unit=="%" and "%" or ""),x,y)
+    elseif mark=="yes" or mark=="no" then
+      local color=mark=="yes" and rgb(144,236,180) or rgb(255,172,165)
+      for k=-4,4 do
+        fill(gc,color,x+k-1,y+(mark=="yes" and (k< -1 and k+4 or 2-k) or k)-1,2,2)
+        if mark=="no" then fill(gc,color,x+k-1,y-k-1,2,2) end
+      end
+    elseif mark=="outline" or mark=="solid" then
+      icon(gc,(mark=="solid" and "filled_" or "")..id:gsub("^filled_",""),x,y)
+    elseif mark:find("_") then
+      gc:drawThemeImage(mark,Point(x-4,y-4))
+    else label(gc,tr(mark),x,y) end
+  end
+end
+
 -- The shortcut consumes the original mouse-down before a Lua canvas can
 -- capture it. Cover the editor with a copy of its own window for this gesture.
 -- Screenshot creates a temporary sprite. Never close a pre-existing document.
@@ -92,7 +134,7 @@ local function list(values)
   return t
 end
 
-function W.pick(items)
+function W.pick(items,prefs)
   local mouse=app.editor.mousePos
   local current=app.tool.id
   local range=app.range
@@ -103,27 +145,84 @@ function W.pick(items)
   if isPreview then screen,px,py,pw,ph=preview() end
   local scale=app.uiScale
   local r=math.max(51,4*#items+13)
-  local width,height=math.max(132,2*r+10),2*r+28
+  local rows,hasRows={},false
+  for i,id in ipairs(items) do
+    rows[i]=A.read(id,prefs)
+    if #rows[i]>0 then hasRows=true end
+  end
+  local margin=hasRows and r+39 or math.max(66,r+5)
+  local width,height=2*margin,2*margin+20
   local cw=math.ceil(app.window.width/scale)
   local ch=math.ceil(app.window.height/scale)
   local function clamp(p,n,limit) return math.max(0,math.min(p,limit-n)) end
   local left=clamp(mouse.x//scale-width//2,width,cw)
-  local top=clamp(mouse.y//scale-r-5,height,ch)
-  local cx,cy=left+width//2,top+r+5
-  local hot,chosen,settings
+  local top=clamp(mouse.y//scale-margin,height,ch)
+  local cx,cy=left+margin,top+margin
+  local hot,chosen,settings,action
+  local pending,fan,button,angle
   local startX,startY
   local dragging=false
   local dlg=Dialog{notitlebar=true,resizeable=false}
-  local function track(ev)
+  local function expand()
+    fan=rows[hot]
+    angle=(hot-1)*M.tau/#items
+    pending=nil
+  end
+  local delay=math.max(0,math.min(1000,tonumber(prefs.delay) or A.delay))
+  local timer
+  timer=Timer{interval=math.max(.01,delay/1000),ontick=function()
+    timer:stop()
+    if not pending then return end
+    hot=pending
+    pending,fan=nil,nil
+    if #rows[hot]>0 then expand() end
+    dlg:repaint()
+  end}
+  local function stopWaiting()
+    if pending then timer:stop(); pending=nil end
+  end
+  local function track(ev,releasing)
     -- The popup can be shifted inwards at an edge, placing the original
     -- press over an icon. Measure motion from that press, not the hub.
     -- A queued release can still use the parent window's coordinates.
     -- Ignore small shifts caused by the border of the new dialog.
     if (ev.x-startX)^2+(ev.y-startY)^2>=6^2 then dragging=true end
-    return dragging and M.slot(ev.x-cx,ev.y-cy,#items) or nil
+    if not dragging then return end
+    local dx,dy=ev.x-cx,ev.y-cy
+    local outside=dx*dx+dy*dy>(r+3)^2
+    local i=M.slot(dx,dy,#items)
+    local oldHot,oldFan,oldButton=hot,fan,button
+    if pending and pending~=i then stopWaiting() end
+    if outside and fan then
+      -- Keep the parent fixed until the pointer returns to the inner ring.
+      stopWaiting()
+      button=actionAt(dx,dy,angle,#fan)
+    elseif fan and i and i~=hot and not releasing and actionAt(dx,dy,angle,#fan) then
+      -- A straight path to the end of a wide fan can cross a neighbouring
+      -- tool. Give the pointer time to reach the outer ring before switching.
+      button=nil
+      if not pending then
+        pending=i
+        timer.interval=math.max(.12,delay/1000)
+        timer:start()
+      end
+    else
+      button=nil
+      if i~=hot then stopWaiting(); hot=i; fan=nil end
+      if outside then
+        -- Flicking through the ring must not arm a preset after overshoot.
+        stopWaiting()
+      elseif hot and not fan and not pending and #rows[hot]>0 then
+        if delay==0 then expand()
+        else pending=hot; timer.interval=delay/1000; timer:start() end
+      end
+    end
+    if oldHot~=hot or oldFan~=fan or oldButton~=button then dlg:repaint() end
   end
   local function choose(i)
+    stopWaiting()
     chosen=items[i]
+    if i and button then action=fan[button] end
     dlg:close()
   end
   dlg:canvas{
@@ -135,36 +234,45 @@ function W.pick(items)
         gc:drawImage(screen,0,0,screen.width,screen.height,math.floor(px/scale),
           math.floor(py/scale),math.ceil(pw/scale),math.ceil(ph/scale))
       end
-      local text=tr(hot and M.names[items[hot]] or "Settings")
+      local text=button and A.caption(fan[button]) or tr(hot and M.names[items[hot]] or "Settings")
+      if fan and not button then
+        local first=fan[1].def
+        if first.mark=="yes" and #fan==2 and fan[2].def.label==first.label then
+          text=tr(first.label)
+        elseif first.min then text=tr(first.label) end
+      end
       local half=gc:measureText(text).width//2+7
+      local tx=math.max(half,math.min(cx,cw-half))
+      local below=fan and math.abs(angle-math.pi)<.95+fanStep(#fan)*#fan/2
+      local ty=cy+r+(below and 48 or 13)
       gc.antialias=true
       gc.color=bg
       gc:beginPath()
       gc:oval(Rectangle(cx-r-2,cy-r-2,2*r+4,2*r+4))
-      gc:roundedRect(Rectangle(cx-half,top+height-18,2*half,15),4,4)
+      gc:roundedRect(Rectangle(tx-half,ty-7,2*half,15),4,4)
       gc:fill()
       ring(gc,items,cx,cy,r,hot,current)
       icon(gc,"configuration",cx,cy)
-      label(gc,text,cx,top+height-11)
+      if fan then drawFan(gc,fan,items[hot],cx,cy,r,angle,button) end
+      label(gc,text,tx,ty)
     end,
-    onmousemove=function(ev)
-      local i=track(ev)
-      if i~=hot then hot=i; dlg:repaint() end
-    end,
+    onmousemove=track,
     onmousedown=function(ev)
       if ev.button==MouseButton.LEFT and (ev.x-cx)^2+(ev.y-cy)^2<16^2 then
         settings=true
       end
-      choose(ev.button==MouseButton.LEFT and M.slot(ev.x-cx,ev.y-cy,#items,r) or nil)
+      track(ev,true)
+      local inside=M.slot(ev.x-cx,ev.y-cy,#items,r)
+      choose(ev.button==MouseButton.LEFT and (button and hot or inside) or nil)
     end,
     onmouseup=function(ev)
       if ev.button~=MouseButton.RIGHT then return end
       -- Use the release coordinates even if the last move was coalesced.
-      local i=track(ev)
-      if dragging then choose(i) end
+      track(ev,true)
+      if dragging then choose(hot) end
     end,
     onkeydown=function(ev)
-      if ev.code=="Escape" then ev.stopPropagation(); dlg:close()
+      if ev.code=="Escape" then ev.stopPropagation(); choose(nil)
       elseif ev.code=="Enter" then ev.stopPropagation(); choose(hot) end
     end
   }
@@ -176,6 +284,7 @@ function W.pick(items)
   b.x,b.y=-padX,-padY
   startX,startY=mouse.x/scale,mouse.y/scale
   dlg:show{bounds=b,wait=true}
+  stopWaiting()
   if not isPreview and app.sprite==range.sprite then
     if range.type==RangeType.LAYERS then app.range.layers=list(range.layers) end
     if range.type==RangeType.FRAMES then app.range.frames=list(range.frames) end
@@ -183,14 +292,21 @@ function W.pick(items)
     if #range.tiles>0 then app.range.tiles=range.tiles end
     if #range.slices>0 then app.range.slices=range.slices end
   end
-  return chosen,settings
+  return chosen,settings,action
 end
 
 function W.configure(prefs)
   local items=M.read(prefs.order)
+  local draft={}
+  for _,tool in ipairs(M.tools) do draft[tool[1]]=A.read(tool[1],prefs) end
   local selected,over=1,nil
   local dlg=Dialog{title=tr("Tool Wheel"),resizeable=false}
+  local function rowTitle()
+    local id=items[selected]
+    return tr("Second ring").."  /  "..tr(M.names[id]).."  ("..#draft[id]..")..."
+  end
   local function update()
+    dlg:modify{id="row",text=rowTitle()}
     dlg:modify{id="earlier",enabled=selected>1}
     dlg:modify{id="later",enabled=selected<#items}
     dlg:repaint()
@@ -209,7 +325,7 @@ function W.configure(prefs)
       return entry and entry[1]
     end
   end
-  dlg:label{text=tr("Click an icon to add or remove a tool.")}
+  dlg:label{text=tr("Edit tools on the left. Select a slot on the right to customize it.")}
   dlg:newrow()
   dlg:canvas{id="layout",width=330,height=145,
     onpaint=function(ev)
@@ -254,11 +370,31 @@ function W.configure(prefs)
   dlg:button{id="earlier",text=tr("< Earlier"),enabled=false,onclick=function() move(-1) end}
   dlg:button{id="later",text=tr("Later >"),enabled=#items>1,onclick=function() move(1) end}
   dlg:newrow()
-  dlg:button{text=tr("Restore Defaults"),onclick=function() items=M.read(); selected=1; update() end}
+  dlg:button{id="row",text=rowTitle(),onclick=function()
+    local id=items[selected]
+    local row=Options.edit(id,draft[id])
+    if row then draft[id]=row; update() end
+  end}
+  dlg:newrow()
+  dlg:label{text=tr("Delay (ms)")}
+  dlg:samerow()
+  dlg:slider{id="delay",min=0,max=1000,value=prefs.delay or A.delay}
+  dlg:newrow()
+  dlg:button{text=tr("Restore Defaults"),onclick=function()
+    items=M.read()
+    for _,tool in ipairs(M.tools) do draft[tool[1]]=A.defaults(tool[1]) end
+    dlg:modify{id="delay",value=A.delay}
+    selected=1
+    update()
+  end}
   dlg:button{id="ok",text=tr("Save"),focus=true}
   dlg:button{text=tr("Cancel")}
   dlg:show{autoscrollbars=true}
-  if dlg.data.ok then prefs.order=table.concat(items,",") end
+  if dlg.data.ok then
+    prefs.order=table.concat(items,",")
+    prefs.delay=dlg.data.delay
+    for id,row in pairs(draft) do prefs["row_"..id]=A.encode(row) end
+  end
 end
 
 return W

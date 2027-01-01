@@ -1,7 +1,7 @@
 {
   "name": "radial-tool-wheel",
   "displayName": "Tool Wheel",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "description": "Radial tool picker with configurable slots for Aseprite 1.3.18.7",
   "author": { "name": "dimzo" },
   "categories": ["Scripts", "Keys"],
