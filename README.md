@@ -10,6 +10,6 @@ Hold **Shift + right mouse button**, move toward a tool and release to select it
 
 **Install** the `.aseprite-extension` file from the latest release via **Edit → Preferences → Extensions → Add Extension**, then restart Aseprite.
 
-**Customize** up to 12 tools under **Edit → Tool Wheel Settings**. Select a slot on the right, then **Second ring**. Add up to six actions per tool or clear them to hide the ring. Numeric presets are opt-in. Save both dialogs.
+**Customize** up to 12 tools under **Edit → Tool Wheel Settings**. Select a slot on the right, then [**Second ring**](screenshots/second-ring.png). Add up to six actions per tool or clear them to hide the ring. Numeric presets are opt-in. Save both dialogs.
 
 Tested with Aseprite 1.3.18.7 on Windows. Provided as is. I’ll fix bugs as I find them.
